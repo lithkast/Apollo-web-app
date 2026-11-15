@@ -6,6 +6,7 @@
 //     start    gil already in the pot before any ticket is sold; the club takes its cut of ticket sales only
 //     closed   no more tickets; only a closed raffle can be drawn
 //     winner   {id, patron, world, discord, discordId, tickets, pot, at, by, byUid}, until the raffle is reopened or cleared
+//              Hermes pings the winner in Discord when their Discord name is found in the server, else @everyone
 //   private/discord, raffleChannel   where Hermes announces the winner (set with /rafflechannel)
 // Every ticket is one chance: someone with five tickets is five times as likely to win as someone with one.
 // Only owners, co-owners and the administrator use any of this.
@@ -76,9 +77,13 @@ async function pick(ctx, by) {
   if (ctx.post) {
     const d = await db.doc('private/discord').get(), dc = d.exists ? d.data() : {}, channel = dc.raffleChannel || dc.eventsChannel || '';
     if (channel) {
-      const who = id ? `<@${id}>` : `**${winner.patron}**`;
-      const r = await ctx.post(channel, {content: `🎟️ **50/50 raffle** 🎟️\nThe winner is ${who}${id ? ` (${winner.patron})` : ''}, with ${winner.tickets} ticket${winner.tickets === 1 ? '' : 's'}! They take home **${gil(winner.pot)}**. Congratulations!`,
-        allowed_mentions: {parse: [], users: id ? [id] : []}}).catch(() => null);
+      // the winner is pinged when their Discord name was found in the server; otherwise everyone is, so the winner
+      // (and whoever knows them) sees it
+      const where = winner.world ? ` (${winner.world})` : '';
+      const content = id
+        ? `🎟️ **50/50 raffle** 🎟️\nCongratulations <@${id}>! **${winner.patron}**${where} wins the raffle with ${winner.tickets} ticket${winner.tickets === 1 ? '' : 's'} and takes home **${gil(winner.pot)}**!`
+        : `@everyone 🎟️ **50/50 raffle** 🎟️\nThe winner is **${winner.patron}**${where}, with ${winner.tickets} ticket${winner.tickets === 1 ? '' : 's'}! They take home **${gil(winner.pot)}**. Congratulations!`;
+      const r = await ctx.post(channel, {content, allowed_mentions: id ? {parse: [], users: [id]} : {parse: ['everyone']}}).catch(() => null);
       announced = !!(r && r.ok);
     }
   }

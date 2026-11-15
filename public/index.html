@@ -1185,6 +1185,9 @@ th{color:var(--gold)}
 /* v2.27: Apollo Casino's rules */
 .venue:has(.gamecards),.venue:has(.gameedit){max-width:1180px}
 .gamejump{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+/* v2.29: the raffle's winner, picked out in gold */
+tr.won td{background:color-mix(in srgb,var(--gold-fill) 22%,var(--surface))!important;box-shadow:inset 0 2px 0 var(--gold-fill),inset 0 -2px 0 var(--gold-fill)}
+.wontag{display:inline-block;margin:0 6px 4px 6px;padding:1px 8px;border-radius:99px;background:var(--gold-fill);color:var(--on-gold);font-size:.75rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
 /* v2.28: two games side by side when there is room, their cards as tall as each other; stacked on narrow screens */
 .casino{container-type:inline-size}
 .gamecards{display:grid;gap:26px;max-width:860px}
@@ -2201,8 +2204,9 @@ function viewRaffle() {
   const body = state.raffle.map(r => {
     const cost = isNum(r.tickets) ? r.tickets * cfg.raffleTicketPrice : null;
     if (cost != null) { sales += cost; tickets += r.tickets; }
-    return `<tr class="${r.paid ? 'paid' : ''}">
-      <td class="stick">${inp('raffle', r.id, 'patron', r.patron, {label: 'Patron name'})}</td>
+    const won = !!w && w.id === r.id;
+    return `<tr class="${r.paid ? 'paid' : ''}${won ? ' won' : ''}"${won ? ' aria-label="The winner"' : ''}>
+      <td class="stick">${won ? '<span class="wontag">Winner</span>' : ''}${inp('raffle', r.id, 'patron', r.patron, {label: 'Patron name'})}</td>
       <td>${sel('raffle', r.id, 'world', r.world, cfg.worlds, {label: 'World'})}</td>
       <td>${inp('raffle', r.id, 'discord', r.discord, {label: 'Discord name, so Hermes can mention them if they win'})}</td>
       <td>${inp('raffle', r.id, 'tickets', r.tickets, {kind: 'num', label: 'Tickets', cls: 'cell r'})}</td>
@@ -2217,7 +2221,7 @@ function viewRaffle() {
   const flow = closed
     ? btn('Reopen the raffle', 'raffle-reopen') + (isOwnerRole() ? `<button type="button" class="btn primary" data-act="raffle-pick"${dis()}${w || !tickets || ui.rafflePicking ? ' disabled' : ''}>${ui.rafflePicking ? 'Drawing' : 'Pick the winner'}</button>` : '')
     : btn('Add a patron', 'add-raffle', '', 'primary') + (state.raffle.length ? btn('Close the raffle', 'raffle-close') : '');
-  const banner = w ? `<p class="note" style="max-width:none"><b>Winner: ${esc(w.patron)}</b>${w.world ? ` (${esc(w.world)})` : ''}, with ${fmtNum(w.tickets)} ticket${w.tickets === 1 ? '' : 's'}. They take home ${gil(w.pot)}. Drawn by ${esc(w.by || 'Hermes')}. Reopen the raffle to draw again.</p>`
+  const banner = w ? `<p class="note" style="max-width:none"><b>🎉 Winner: ${esc(w.patron)}</b>${w.world ? ` (${esc(w.world)})` : ''}, with ${fmtNum(w.tickets)} ticket${w.tickets === 1 ? '' : 's'}. They take home ${gil(w.pot)}. Drawn by ${esc(w.by || 'Hermes')}. Reopen the raffle to draw again.</p>`
     : closed ? '<p class="note" style="max-width:none">The raffle is closed: no more tickets. Pick the winner, or reopen it if it was closed by mistake.</p>' : '';
   return head('50/50 raffle', `${gil(cfg.raffleTicketPrice)} per ticket, split automatically between the club and the winner.`,
       flow + (state.raffle.length ? confirmBtn('Clear the raffle', 'clear-raffle', 'clear-raffle', unlogged('raffle')) : '') + logControls('raffle'))
