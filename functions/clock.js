@@ -207,7 +207,7 @@ async function link(ctx, user, raw) {
 }
 
 async function clockIn(ctx, uid, cfg, by) {
-  const {db, now} = ctx, tz = zoneOf(cfg), row = await rowFor(db, uid, cfg);
+  const {db, now} = ctx, tz = zoneOf(cfg), row = ctx.row || await rowFor(db, uid, cfg);
   if (!row) return `${by ? 'Their' : 'Your'} login isn't on the HR roster, so there is nothing to clock ${by ? 'them' : 'you'} in on. The administrator ties logins to the roster in Settings.`;
   const r = row.data, who = by ? `**${r.name || 'They'}**` : 'You', stale = isStale(r, now);
   if (r.status === 'LOA' && !by) return 'You\'re on leave (LOA) on the roster. Ask an owner or co-owner to change your status first.';
@@ -224,7 +224,7 @@ async function clockIn(ctx, uid, cfg, by) {
 }
 
 async function clockOut(ctx, uid, cfg, by) {
-  const {db, now} = ctx, tz = zoneOf(cfg), row = await rowFor(db, uid, cfg);
+  const {db, now} = ctx, tz = zoneOf(cfg), row = ctx.row || await rowFor(db, uid, cfg);
   if (!row) return `${by ? 'Their' : 'Your'} login isn't on the HR roster, so there is nothing to clock out. The administrator ties logins to the roster in Settings.`;
   const r = row.data, who = by ? `**${r.name || 'They'}**` : 'You';
   if (!r.clockIn || isStale(r, now)) return `${who} ${by ? 'isn\'t' : 'aren\'t'} clocked in.`;
@@ -307,7 +307,7 @@ async function pfAsk(ctx, uid, cfg, by, discordId) {
     components: [{type: 1, components: [{type: 2, style: 1, label: 'Party finder', custom_id: id('pf')}, {type: 2, style: 1, label: 'Shouts', custom_id: id('shout')}, {type: 2, style: 3, label: 'Both', custom_id: id('both')}]}]};
 }
 async function pfStart(ctx, uid, cfg, by, kind) {
-  const {db, now} = ctx, tz = zoneOf(cfg), row = await rowFor(db, uid, cfg);
+  const {db, now} = ctx, tz = zoneOf(cfg), row = ctx.row || await rowFor(db, uid, cfg);
   if (!row) return `${by ? 'Their' : 'Your'} login isn't on the HR roster.`;
   const r = row.data, who = by ? `**${r.name || 'They'}**` : 'You';
   if (r.status === 'LOA' && !by) return 'You\'re on leave (LOA) on the roster. Ask an owner or co-owner to change your status first.';
@@ -320,7 +320,7 @@ async function pfStart(ctx, uid, cfg, by, kind) {
   return `${by ? `Clocked **${r.name}** in for ${PROMO[kind].toLowerCase()}` : `Clocked in for ${PROMO[kind].toLowerCase()}`} at ${fmtSec(stamp)} ${tzShort(now, tz)}, at ${gil(rate)} an hour.${by ? ' It\'s listed for review on the HR page.' : ' Use `/pfclockout` when you stop.'}`;
 }
 async function pfClockOut(ctx, uid, cfg, by) {
-  const {db, now} = ctx, tz = zoneOf(cfg), row = await rowFor(db, uid, cfg);
+  const {db, now} = ctx, tz = zoneOf(cfg), row = ctx.row || await rowFor(db, uid, cfg);
   if (!row) return `${by ? 'Their' : 'Your'} login isn't on the HR roster, so there is nothing to clock out.`;
   const r = row.data, who = by ? `**${r.name || 'They'}**` : 'You';
   if (!promoOn(r, now)) return `${who} ${by ? 'isn\'t' : 'aren\'t'} clocked in for party finders or shouts.`;
@@ -390,16 +390,30 @@ async function handle(ctx, body) {
 
 // The in-game plugin (ApolloNCC): the same clock as the slash commands, for the login that is signed in there.
 // what: 'clockin', 'clockout', 'pfclockin' (with kind 'pf', 'shout' or 'both') or 'pfclockout'. Returns the reply as
-// Hermes would word it. Only ever the person's own clock: fixing someone else's stays with Hermes and the HR page.
-async function direct(ctx, uid, what, kind) {
+// Hermes would word it.
+// hrId: owners, co-owners and the administrator clock someone else, by their row on the HR roster (which need not be
+// tied to a login). Like member: on the slash commands, each such change is listed for review on the HR page.
+async function direct(ctx, uid, what, kind, hrId) {
   const {db} = ctx;
   if (uid !== ADMIN_UID && !(await db.doc('accounts/' + uid).get()).exists) return 'Your login no longer has staff access. Ask the administrator if that\'s a mistake.';
   const cfg = await settings(db);
   if (cfg.maintenance && uid !== ADMIN_UID) return 'The site is in maintenance mode, so the HR page can\'t be changed right now. Try again once it\'s over.';
-  if (what === 'clockin') return clockIn(ctx, uid, cfg, null);
-  if (what === 'clockout') return clockOut(ctx, uid, cfg, null);
-  if (what === 'pfclockout') return pfClockOut(ctx, uid, cfg, null);
-  if (what === 'pfclockin') return PROMO[kind] ? pfStart(ctx, uid, cfg, null, kind) : 'Pick party finder, shouts or both.';
+  let target = uid, by = null, c = ctx;
+  if (hrId) {
+    const d = await db.doc('hr/' + String(hrId)).get();
+    if (!d.exists) return 'That person isn\'t on the HR roster any more.';
+    const r = d.data(), mine = (r.login && r.login === uid) || (uid === ADMIN_UID && cfg.adminRoster === d.id);
+    if (!mine) {
+      if (!(await isOwner(db, uid))) return 'Only owners and co-owners can clock someone else in or out.';
+      by = {uid, name: await loginName(db, uid)};
+    }
+    target = r.login || '';
+    c = {...ctx, row: {id: d.id, ref: d.ref, data: r}};
+  }
+  if (what === 'clockin') return clockIn(c, target, cfg, by);
+  if (what === 'clockout') return clockOut(c, target, cfg, by);
+  if (what === 'pfclockout') return pfClockOut(c, target, cfg, by);
+  if (what === 'pfclockin') return PROMO[kind] ? pfStart(c, target, cfg, by, kind) : 'Pick party finder, shouts or both.';
   return 'I don\'t know that one.';
 }
 

@@ -249,13 +249,13 @@ exports.listAccounts = onCall(async request => {
   return {users};
 });
 
-// The in-game plugin signs in as the person, with their own email and password, and clocks only them. The work
-// and the wording are Hermes' own (clock.js).
+// The in-game plugin signs in as the person, with their own email and password, and clocks them; owners and
+// co-owners can also clock anyone on the roster (hrId). The work and the wording are Hermes' own (clock.js).
 exports.pluginClock = onCall(async request => {
   const uid = request.auth && request.auth.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in first.');
   const d = request.data || {};
-  return {message: await clock().direct({db: database(), now: Date.now()}, uid, String(d.action || ''), String(d.kind || ''))};
+  return {message: await clock().direct({db: database(), now: Date.now()}, uid, String(d.action || ''), String(d.kind || ''), d.hrId ? String(d.hrId) : '')};
 });
 
 // Draws the 50/50 raffle's winner (owners, co-owners and the administrator), from the Raffle page or the plugin.
