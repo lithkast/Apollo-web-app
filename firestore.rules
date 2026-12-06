@@ -332,11 +332,12 @@ service cloud.firestore {
     }
 
     // Tonight's sheets: the receptionist name is public (it is on the Reception page), the casino shifts are not.
-    // Whether tonight is a collab night is public too: Reception shows it.
+    // Whether tonight is a collab night is public too: Reception shows it. So is who is DJing (Apollo Music).
     match /night/{docId} {
       allow read: if (docId == 'reception' && isStaff())
                   || (docId == 'raffle' && isStaff())
                   || docId == 'collab'
+                  || docId == 'music'
                   || (docId == 'casino' && canView('casino'));
       allow write: if (docId == 'reception' && canEdit('reception'))
                    || (docId == 'casino' && canEdit('casino'))
@@ -345,6 +346,17 @@ service cloud.firestore {
                        && request.resource.data.keys().hasOnly(['start', 'closed', 'closedAt', 'closedBy', 'winner'])
                        && (request.resource.data.get('start', null) == null || request.resource.data.start is number)
                        && request.resource.data.get('closed', false) is bool)
+                   // Apollo Music (the plugin): the DJ's Twitch channel and the Twitch app its chat signs in through.
+                   // Anyone reads it; owners and co-owners change it (only the administrator in maintenance mode).
+                   || (docId == 'music' && (isOwner() || (!maintenance() && ownerRole()))
+                       && request.resource.data.keys().hasOnly(['channel', 'twitchClientId', 'by', 'at'])
+                       && request.resource.data.channel is string
+                       && request.resource.data.channel.size() <= 25
+                       && request.resource.data.get('twitchClientId', '') is string
+                       && request.resource.data.get('twitchClientId', '').size() <= 64
+                       && request.resource.data.get('by', '') is string
+                       && request.resource.data.get('by', '').size() <= 80
+                       && (request.resource.data.get('at', null) == null || request.resource.data.at is number))
                    || (docId == 'collab' && canCollab()
                        && request.resource.data.keys().hasOnly(['on', 'by', 'at'])
                        && request.resource.data.on is bool
