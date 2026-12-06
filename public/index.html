@@ -2064,8 +2064,8 @@ const SNAP = {
     const cfg = state.config;
     const entries = state.raffle.filter(r => isNum(r.tickets) && r.tickets > 0).map(r => ({patron: r.patron || '', world: r.world || '', tickets: r.tickets, cost: r.tickets * cfg.raffleTicketPrice, takenBy: r.takenBy || '', paid: !!r.paid}));
     if (!entries.length) return null;
-    // v2.29: the pot can start with gil in it; the club takes its cut of ticket sales only
-    const start = raffleStart(), sales = entries.reduce((a, e) => a + e.cost, 0), total = start + sales, clubCut = sales * cfg.raffleClubCut;
+    // v2.29: the pot can start with gil in it; the club takes its cut of the whole pot
+    const start = raffleStart(), sales = entries.reduce((a, e) => a + e.cost, 0), total = start + sales, clubCut = total * cfg.raffleClubCut;
     return {loggedAt: Date.now(), ticketPrice: cfg.raffleTicketPrice, tickets: entries.reduce((a, e) => a + e.tickets, 0), start, total, clubCut, winnerCut: total - clubCut, entries};
   },
   casino() {
@@ -2215,7 +2215,8 @@ function viewRaffle() {
       <td class="c">${chk('raffle', r.id, 'paid', r.paid, 'Paid')}</td>
       <td class="c">${delBtn('raffle', r.id, r.patron)}</td></tr>`;
   }).join('');
-  const total = start + sales, club = sales * cfg.raffleClubCut;
+  // the club's cut is of the whole pot, starting gil included
+  const total = start + sales, club = total * cfg.raffleClubCut;
   const macro = String(cfg.raffleMacro || '').split('{total}').join(fmtNum(total)).split('{price}').join(fmtShort(cfg.raffleTicketPrice));
   // open: sell tickets, then close. Closed: draw the winner (owners and co-owners), or open it again.
   const flow = closed
@@ -2229,7 +2230,7 @@ function viewRaffle() {
     + `<dl class="figs">
         <div><dt><label for="raffle-start">Starting pot</label></dt><dd class="sel">${inp('night', 'raffle', 'start', night.start, {kind: 'money', cls: 'field r sm', label: 'Gil in the pot before any ticket is sold', ph: '0'}).replace('<input', '<input id="raffle-start"')}</dd></div>
         <div><dt>Lottery total</dt><dd>${gil(total) || '0g'}</dd></div>
-        <div><dt>Club cut (${pct(cfg.raffleClubCut)} of sales)</dt><dd>${gil(club) || '0g'}</dd></div>
+        <div><dt>Club cut (${pct(cfg.raffleClubCut)})</dt><dd>${gil(club) || '0g'}</dd></div>
         <div class="gold"><dt>Winner's cut</dt><dd>${gil(total - club) || '0g'}</dd></div>
         <div><dt>Tickets sold</dt><dd>${fmtNum(tickets) || '0'}</dd></div>
       </dl>`
@@ -3107,7 +3108,7 @@ function act(name, el) {
     case 'raffle-pick':
       if (ui.rafflePicking) break;
       ui.rafflePicking = true; scheduleRender();
-      callFn('rafflePick').then(r => toast(`The winner is ${r.winner.patron}: ${gil(r.winner.pot)}.${r.announced ? ' Hermes has announced it in Discord.' : ' Hermes could not announce it: type /rafflechannel in the channel for winners.'}`),
+      callFn('rafflePick').then(r => toast(`The winner is ${r.winner.patron}: ${gil(r.winner.pot)}.${r.announced ? ' Hermes has announced it in Discord.' : ' Hermes could not announce it: ' + (r.announceWhy || 'type /rafflechannel in the channel for winners.')}`),
           e => toast((e && e.message && e.message !== 'internal' ? e.message : '') || 'The winner could not be drawn. Try again in a moment.'))
         .then(() => { ui.rafflePicking = false; scheduleRender(); });
       break;

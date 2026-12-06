@@ -15,6 +15,7 @@
 //   discordSetup          for the site (administrator): tells Discord about the slash commands again
 //   pluginClock           for the in-game plugin (ApolloNCC): clock in and out, like the slash commands
 //   rafflePick            for the site and the plugin (owners): draws the 50/50 raffle's winner and announces it
+//   raffleAnnounce        for the plugin (owners): announces the drawn winner in Discord again
 //   listAccounts          for the site (administrator): everyone with an account, Mortals included
 //
 // The bot's token is a secret (DISCORD_BOT_TOKEN): the first deploy asks for it. BOT-SETUP.txt has the steps.
@@ -270,6 +271,13 @@ exports.rafflePick = onCall({secrets: [BOT_TOKEN]}, async request => {
   const r = await raffle().pick({db, now: Date.now(), cfg, ...raffleDiscord(BOT_TOKEN.value())}, {uid, name});
   if (!r.ok) throw new HttpsError('failed-precondition', r.why);
   return r;
+});
+
+// Announce the raffle winner in Discord again, after fixing the channel or Hermes' permissions (owners)
+exports.raffleAnnounce = onCall({secrets: [BOT_TOKEN]}, async request => {
+  await mustOwn(request);
+  const db = database(), cfg = await clock().settings(db);
+  return raffle().announceAgain({db, now: Date.now(), cfg, ...raffleDiscord(BOT_TOKEN.value())});
 });
 
 // Settings: tell Discord about the commands again now (they are also kept up to date by the every-minute check)

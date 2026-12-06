@@ -3,7 +3,8 @@
 // the entries (raffle/<id>: patron, world, discord, tickets, takenBy, paid); this reads them, closes and reopens the
 // raffle, and draws the winner.
 //   night/raffle   {start, closed, closedAt, closedBy, winner}
-//     start    gil already in the pot before any ticket is sold; the club takes its cut of ticket sales only
+//     start    gil already in the pot before any ticket is sold; it is part of the total, and the club's cut
+//              (Settings, raffleClubCut) is taken from the whole total, starting pot included
 //     closed   no more tickets; only a closed raffle can be drawn
 //     winner   {id, patron, world, discord, discordId, tickets, pot, at, by, byUid}, until the raffle is reopened or cleared
 //              Hermes pings the winner in Discord when their Discord name is found in the server, else @everyone
@@ -21,8 +22,8 @@ async function read(db, cfg) {
   const price = isNum(cfg.raffleTicketPrice) ? cfg.raffleTicketPrice : 0, cut = isNum(cfg.raffleClubCut) ? cfg.raffleClubCut : 0;
   const entries = rows.docs.map(d => ({id: d.id, ...d.data()})).filter(r => isNum(r.tickets) && r.tickets > 0 && String(r.patron || '').trim());
   const tickets = entries.reduce((t, r) => t + r.tickets, 0), sales = tickets * price;
-  const start = isNum(night.start) && night.start > 0 ? night.start : 0, club = sales * cut;
-  return {entries, tickets, sales, start, total: start + sales, club, pot: start + sales - club, closed: !!night.closed, winner: night.winner || null,
+  const start = isNum(night.start) && night.start > 0 ? night.start : 0, total = start + sales, club = total * cut;
+  return {entries, tickets, sales, start, total, club, pot: total - club, closed: !!night.closed, winner: night.winner || null,
     unpaid: entries.filter(r => !r.paid).length};
 }
 
@@ -73,21 +74,38 @@ async function pick(ctx, by) {
     return true;
   });
   if (!saved) return {ok: false, why: 'Someone else just drew or reopened the raffle. Look at the Raffle page.'};
-  let announced = false;
-  if (ctx.post) {
-    const d = await db.doc('private/discord').get(), dc = d.exists ? d.data() : {}, channel = dc.raffleChannel || dc.eventsChannel || '';
-    if (channel) {
-      // the winner is pinged when their Discord name was found in the server; otherwise everyone is, so the winner
-      // (and whoever knows them) sees it
-      const where = winner.world ? ` (${winner.world})` : '';
-      const content = id
-        ? `🎟️ **50/50 raffle** 🎟️\nCongratulations <@${id}>! **${winner.patron}**${where} wins the raffle with ${winner.tickets} ticket${winner.tickets === 1 ? '' : 's'} and takes home **${gil(winner.pot)}**!`
-        : `@everyone 🎟️ **50/50 raffle** 🎟️\nThe winner is **${winner.patron}**${where}, with ${winner.tickets} ticket${winner.tickets === 1 ? '' : 's'}! They take home **${gil(winner.pot)}**. Congratulations!`;
-      const r = await ctx.post(channel, {content, allowed_mentions: id ? {parse: [], users: [id]} : {parse: ['everyone']}}).catch(() => null);
-      announced = !!(r && r.ok);
-    }
-  }
-  return {ok: true, winner, announced};
+  const a = await announce(ctx, winner);
+  return {ok: true, winner, announced: a.ok, announceWhy: a.why || ''};
+}
+
+// Hermes posts the winner in the raffle channel (set with /rafflechannel; the events channel until then). The winner
+// is pinged when their Discord name was found in the server; otherwise @everyone is. Returns {ok} or {ok: false, why},
+// with why worded for whoever drew it.
+async function announce(ctx, winner) {
+  const {db} = ctx;
+  if (!ctx.post) return {ok: false, why: 'Hermes isn\'t set up to post.'};
+  const d = await db.doc('private/discord').get(), dc = d.exists ? d.data() : {}, channel = dc.raffleChannel || dc.eventsChannel || '';
+  if (!channel) return {ok: false, why: 'Hermes doesn\'t know where to post it yet: type /rafflechannel in the Discord channel for raffle winners, then press Announce in Discord.'};
+  const id = winner.discordId || '', where = winner.world ? ` (${winner.world})` : '', t = winner.tickets === 1 ? '' : 's';
+  const content = id
+    ? `🎟️ **50/50 raffle** 🎟️\nCongratulations <@${id}>! **${winner.patron}**${where} wins the raffle with ${winner.tickets} ticket${t} and takes home **${gil(winner.pot)}**!`
+    : `@everyone 🎟️ **50/50 raffle** 🎟️\nThe winner is **${winner.patron}**${where}, with ${winner.tickets} ticket${t}! They take home **${gil(winner.pot)}**. Congratulations!`;
+  const r = await ctx.post(channel, {content, allowed_mentions: id ? {parse: [], users: [id]} : {parse: ['everyone']}}).catch(e => ({ok: false, error: 'network', message: e && e.message}));
+  if (r && r.ok) return {ok: true};
+  const err = String((r && r.error) || 'unknown');
+  const why = err === 'no-token' ? 'Hermes has no bot token set up.'
+    : /^discord-401/.test(err) ? 'Discord turned Hermes\' token down. The bot token needs setting again (BOT-SETUP.txt).'
+    : /^discord-403-50001/.test(err) || /^discord-404/.test(err) ? 'Hermes can\'t see the raffle channel. Give him access to it, or type /rafflechannel in a channel he can post in.'
+    : /^discord-403/.test(err) ? 'Hermes isn\'t allowed to post in the raffle channel. Give him Send Messages (and Mention @everyone) there.'
+    : `Discord didn't take the post (${err}${r && r.message ? ': ' + String(r.message).slice(0, 120) : ''}).`;
+  return {ok: false, why};
+}
+
+// Announce Discord again for the winner already drawn: after fixing the channel or Hermes' permissions.
+async function announceAgain(ctx) {
+  const n = await nref(ctx.db).get(), w = n.exists ? n.data().winner : null;
+  if (!w) return {ok: false, why: 'No winner has been drawn yet.'};
+  return announce(ctx, w);
 }
 
 // Hermes' slash commands: /raffle, /raffleclose, /rafflereopen, /rafflepick, /rafflechannel
@@ -107,7 +125,7 @@ async function handle(ctx, cmd, by, body) {
     const r = await pick(ctx, by);
     if (!r.ok) return r.why;
     return `The winner is **${r.winner.patron}**${r.winner.world ? ` (${r.winner.world})` : ''}: ${gil(r.winner.pot)}.`
-      + (r.announced ? ' I\'ve announced it.' : ' I couldn\'t announce it: use `/rafflechannel` in the channel where winners should be posted.')
+      + (r.announced ? ' I\'ve announced it.' : ` I couldn't announce it: ${r.announceWhy}`)
       + ' If you have the plugin open in game, it yells the winner for you.';
   }
   return 'I don\'t know that one. `/help` lists what I can do.';
@@ -121,4 +139,4 @@ const COMMANDS = [
   {name: 'rafflechannel', description: 'Owners and co-owners: announce raffle winners in this channel'}
 ];
 
-module.exports = {read, statusText, close, reopen, pick, handle, discordId, COMMANDS};
+module.exports = {read, statusText, close, reopen, pick, announce, announceAgain, handle, discordId, COMMANDS};
